@@ -1,7 +1,6 @@
 name: Build Dev Release
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - master
@@ -78,19 +77,30 @@ jobs:
         run: |
           set -euo pipefail
           commit_sha="$(git rev-parse HEAD)"
-          latest_tag="$(git describe --tags --match 'v[0-9]*.[0-9]*.[0-9]*' --abbrev=0 2>/dev/null || true)"
+          latest_tag=""
+          while IFS= read -r tag; do
+            if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              latest_tag="$tag"
+              break
+            fi
+          done < <(git tag --merged HEAD --list 'v*.*.*' --sort=-version:refname)
           notes_file="$RUNNER_TEMP/dev-release-notes.md"
 
           printf 'Development build from master at [%s](https://github.com/%s/commit/%s).\n\n' \
             "${commit_sha:0:7}" "$GITHUB_REPOSITORY" "$commit_sha" > "$notes_file"
           if [[ -n "$latest_tag" ]]; then
             printf 'Commits since %s:\n\n' "$latest_tag" >> "$notes_file"
-            git log "${latest_tag}..HEAD" \
-              --pretty=format:'- %s ([%h](https://github.com/'"$GITHUB_REPOSITORY"'/commit/%H))' \
-              >> "$notes_file"
+            if [[ "$(git rev-list --count "${latest_tag}..HEAD")" -eq 0 ]]; then
+              printf -- '- No commits after %s.\n' "$latest_tag" >> "$notes_file"
+            else
+              git log --date-order \
+                --pretty=format:'- %s ([%h](https://github.com/'"$GITHUB_REPOSITORY"'/commit/%H))' \
+                "${latest_tag}..HEAD" \
+                >> "$notes_file"
+            fi
           else
             printf 'Latest commits:\n\n' >> "$notes_file"
-            git log -10 \
+            git log --date-order -10 \
               --pretty=format:'- %s ([%h](https://github.com/'"$GITHUB_REPOSITORY"'/commit/%H))' \
               >> "$notes_file"
           fi
@@ -103,5 +113,6 @@ jobs:
             Finder-Actions-dev.zip.sha256 \
             --target master \
             --prerelease \
+            --latest=false \
             --title "Finder Actions dev" \
             --notes-file "$notes_file"

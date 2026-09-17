@@ -89,4 +89,5 @@ jobs:
             "Finder-Actions-${{ steps.version.outputs.version }}.zip.sha256" \
             --verify-tag \
             --generate-notes \
+            --latest \
             --title "Finder Actions ${{ steps.version.outputs.version }}"

@@ -243,14 +243,19 @@ Finder 通过 URL Scheme 唤醒宿主是为了避免沙盒扩展直接运行外�
 - 构建 `arm64 + x86_64` 通用应用。
 - 对 App 和扩展进行 Ad-hoc 签名并验证。
 - 生成 zip 与 SHA-256 文件并创建同标签 Release。
+- 正式 Release 显式标记为 Latest，不标记为 Pre-release。
 
 开发发布由 `.github/workflows/dev.yml` 负责：
 
-- `master` push 自动触发，也支持手动触发。
-- 手动和自动流程始终检出当前 `master`，行为一致。
+- 仅由 `master` push 触发，不支持手动运行。
+- 始终检出当前 `master` 并执行 dev 构建与发布。
 - 固定覆盖 `dev` 预发布和 `Finder-Actions-dev.zip`。
+- `dev` 始终显式标记为 Pre-release，并显式禁止成为 Latest。
 - App 版本是 `0.0.<GitHub run number>`。
-- Release 说明列出最近正式版本标签到当前 `master` 的提交；没有正式标签时列出最近提交。
+- Release 说明从当前 `master` 可达的精确 `vMAJOR.MINOR.PATCH` 标签中，按版本号倒序选择最高版本作为比较基准。
+- Release 说明列出该正式标签之后到当前打包提交的全部 commits，显式使用 date order，让较新的 commits 排在前面；没有正式标签时列出最近 10 条提交，没有新增提交时明确说明。
+
+正式发布与开发发布只按各自事件独立工作：推送 `vMAJOR.MINOR.PATCH` 标签只触发正式 workflow；推送 `master` 只触发 dev workflow。不再为同一条命令同时推送分支和标签的情况增加检查、去重或优先级逻辑，以保持工作流简单稳定。
 
 不要在没有明确需求时改变触发条件、签名方式、通用架构或固定 dev Release 的覆盖策略。
 
