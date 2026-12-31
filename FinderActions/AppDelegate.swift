@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 
 @main
+@MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
-    private var openedFromFinder = false
+    private var lifetime = HostLifetime()
 
     static func main() {
         let application = NSApplication.shared
@@ -18,24 +19,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, !self.openedFromFinder else { return }
+            guard let self, self.lifetime.openSettings() else { return }
             self.showSettings()
         }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        openedFromFinder = true
+        lifetime.beginRequest()
         Diagnostics.log("Host received \(urls.count) URL request(s)", defaults: AppConstants.sharedDefaults)
 
-        for url in urls where url.scheme == AppConstants.urlScheme {
-            FinderActionRunner.run(url: url)
+        DispatchQueue.global(qos: .userInitiated).async {
+            for url in urls {
+                FinderActionRunner.run(url: url)
+            }
+            DispatchQueue.main.async {
+                if self.lifetime.finishRequest() {
+                    application.terminate(nil)
+                }
+            }
         }
-
-        application.terminate(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        true
+        lifetime.closeSettings()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !flag {
+            lifetime.reopenSettings()
+            if let window {
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                showSettings()
+            }
+        }
+        return true
     }
 
     private func showSettings() {
@@ -53,7 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.center()
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         self.window = window
     }
 }

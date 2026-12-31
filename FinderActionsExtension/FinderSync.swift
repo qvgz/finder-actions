@@ -5,6 +5,8 @@ import FinderSync
 final class FinderSync: FIFinderSync {
     private let controller = FIFinderSyncController.default()
 
+    private var menuTags = MenuActionTags()
+
     override init() {
         super.init()
         refreshMonitoredDirectoryURLs()
@@ -48,13 +50,13 @@ final class FinderSync: FIFinderSync {
             "Building menu kind=\(menuKind.rawValue), actions=\(actions.map(\.id))",
             defaults: defaults
         )
-        for (index, action) in actions.enumerated() {
+        for action in actions {
             let menuItem = menu.addItem(
                 withTitle: action.name,
                 action: #selector(runFinderAction(_:)),
                 keyEquivalent: ""
             )
-            menuItem.tag = index
+            menuItem.tag = menuTags.tag(for: action.id)
         }
 
         return menu.items.isEmpty ? nil : menu
@@ -64,14 +66,13 @@ final class FinderSync: FIFinderSync {
         let defaults = AppConstants.sharedDefaults
         defaults.synchronize()
         let actions = FinderActionStore.load(from: defaults)
-        guard actions.indices.contains(sender.tag) else {
+        guard let actionID = menuTags.resolve(sender.tag, enabled: actions) else {
             Diagnostics.log(
                 "Menu item has invalid tag=\(sender.tag), title=\(sender.title), actions=\(actions.map(\.id))",
                 defaults: defaults
             )
             return
         }
-        let actionID = actions[sender.tag].id
         guard let selectedTargetURL = targetURL() else {
             Diagnostics.log("Finder did not provide a target URL", defaults: defaults)
             return

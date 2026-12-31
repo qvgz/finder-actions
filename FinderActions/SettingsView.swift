@@ -10,7 +10,9 @@ private enum InterfaceLanguage: String, CaseIterable {
 struct SettingsView: View {
     @State private var finderActions: [FinderActionDefinition]
     @State private var availableActions: [FinderActionDefinition]
-    @State private var actionsStatusMessage: String
+    @State private var conflicts: [String]
+    @State private var catalogUnavailable: Bool
+    @State private var refreshed = false
     @State private var draggingActionID: String?
     @State private var interfaceLanguage: InterfaceLanguage
     @State private var monitoredDirectories = SettingsView.initialMonitoredDirectories()
@@ -23,37 +25,11 @@ struct SettingsView: View {
         let savedLanguage = defaults.string(forKey: AppConstants.interfaceLanguageKey)
             .flatMap { InterfaceLanguage(rawValue: $0) }
         let initialLanguage = savedLanguage ?? Self.systemDefaultLanguage()
-        let stored = FinderActionStore.load(from: defaults)
-        let catalog: [FinderActionDefinition]
-        let preparationError: Error?
-        do {
-            try ScriptCatalog.prepareActionsDirectory()
-            catalog = ScriptCatalog.availableActions()
-            preparationError = nil
-        } catch {
-            catalog = []
-            preparationError = error
-        }
-        let catalogByID = Dictionary(uniqueKeysWithValues: catalog.map { ($0.id, $0) })
-        let enabledActions: [FinderActionDefinition]
-        if preparationError != nil {
-            enabledActions = stored
-        } else if defaults.data(forKey: FinderActionStore.actionsKey) == nil {
-            enabledActions = catalog
-        } else {
-            enabledActions = stored.compactMap { catalogByID[$0.id] }
-        }
-        if preparationError == nil {
-            FinderActionStore.save(enabledActions, to: defaults)
-            CFPreferencesAppSynchronize(AppConstants.sharedPreferencesDomain as CFString)
-        }
-        _finderActions = State(initialValue: enabledActions)
-        _availableActions = State(initialValue: catalog)
-        _actionsStatusMessage = State(
-            initialValue: preparationError == nil
-                ? (initialLanguage == .english ? "Changes are saved automatically" : "更改会自动保存")
-                : (initialLanguage == .english ? "The actions folder is unavailable" : "功能文件夹暂时无法读取")
-        )
+        let result = try? ScriptCatalog.live.refresh()
+        _finderActions = State(initialValue: result?.enabled ?? FinderActionStore.load(from: defaults))
+        _availableActions = State(initialValue: result?.actions ?? [])
+        _conflicts = State(initialValue: result?.conflicts ?? [])
+        _catalogUnavailable = State(initialValue: result == nil)
         _draggingActionID = State(initialValue: nil)
         _interfaceLanguage = State(initialValue: initialLanguage)
     }
@@ -123,13 +99,14 @@ struct SettingsView: View {
                 } else {
                     ForEach(finderActions) { action in
                         actionRow(action)
+                            .disabled(catalogUnavailable)
                     }
                 }
             }
 
             HStack {
                 Menu {
-                    ForEach(disabledActions) { action in
+                    ForEach(catalogUnavailable ? [] : disabledActions) { action in
                         Button {
                             addFinderAction(action)
                         } label: {
@@ -144,8 +121,14 @@ struct SettingsView: View {
                     Button(action: addScript) {
                         Label(t("Add Custom Script (Advanced)…", "添加自定义脚本（高级）…"), systemImage: "scroll")
                     }
+                    .disabled(catalogUnavailable)
 
-                    Button(action: ScriptCatalog.revealActionsDirectory) {
+                    Button {
+                        if !NSWorkspace.shared.open(ScriptCatalog.live.directory) {
+                            showAlert(title: t("Could Not Open Folder", "无法打开文件夹"),
+                                      message: t("Refresh the action list and try again.", "请刷新功能列表后重试。"))
+                        }
+                    } label: {
                         Label(t("Open Scripts Folder", "打开脚本文件夹"), systemImage: "folder")
                     }
 
@@ -159,9 +142,23 @@ struct SettingsView: View {
                 .fixedSize()
 
                 Spacer()
-                Text(actionsStatusMessage)
+                Text(catalogUnavailable
+                     ? t("Couldn’t load actions. Try refreshing.", "无法读取功能，请尝试刷新。")
+                     : refreshed ? t("Action list refreshed", "功能列表已刷新")
+                     : t("Changes are saved automatically", "更改会自动保存"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if !conflicts.isEmpty {
+                let names = conflicts.joined(separator: ", ")
+                Text(t(
+                    "Kept and skipped: \(names). To restore the built-in actions, rename these items in the scripts folder, then refresh the list and add the actions again.",
+                    "已保留并跳过同名项目：\(names)。如需恢复内置功能，请在脚本文件夹中将这些项目改名，刷新列表后重新添加功能。"
+                ))
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .textSelection(.enabled)
             }
         }
     }
@@ -236,15 +233,6 @@ struct SettingsView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
 
-                if legacyWorkflowsInstalled {
-                    Label(t(
-                        "Legacy Alacritty/Code services were found. Remove them from ~/Library/Services to avoid duplicates.",
-                        "检测到旧版 Alacritty/Code 服务，建议从“~/Library/Services”中移除。"
-                    ), systemImage: "exclamationmark.triangle.fill")
-                        .font(.callout)
-                        .foregroundStyle(.orange)
-                }
-
                 Divider()
 
                 Toggle(
@@ -256,8 +244,8 @@ struct SettingsView: View {
                 )
 
                 Text(t(
-                    "Off by default. When enabled, diagnostic details are recorded to help investigate issues remotely. Logs may contain file paths.",
-                    "默认关闭。开启后会记录右键菜单、所选位置和启动结果，方便开发者远程判断问题。日志可能包含文件路径。"
+                    "Off by default. Logs stay on this Mac and may include file paths and script output. Review them before sharing and turn diagnostics off after troubleshooting.",
+                    "默认关闭。日志保存在本机，可能包含文件路径和脚本输出。请在分享前检查内容，排障后关闭诊断。"
                 ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -340,9 +328,6 @@ struct SettingsView: View {
         let defaults = AppConstants.sharedDefaults
         defaults.set(language.rawValue, forKey: AppConstants.interfaceLanguageKey)
         CFPreferencesAppSynchronize(AppConstants.sharedPreferencesDomain as CFString)
-        actionsStatusMessage = language == .english
-            ? "Changes are saved automatically"
-            : "更改会自动保存"
     }
 
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -423,7 +408,7 @@ struct SettingsView: View {
 
             Spacer()
 
-            if ScriptCatalog.executableScriptURL(for: action) == nil {
+            if ScriptCatalog.live.executableScriptURL(for: action) == nil {
                 Text(t("Unavailable", "无法使用"))
                     .font(.caption)
                     .foregroundStyle(.red)
@@ -536,19 +521,18 @@ struct SettingsView: View {
         saveFinderActions()
     }
 
+    private func apply(_ result: ScriptCatalog.Snapshot) {
+        finderActions = result.enabled
+        availableActions = result.actions
+        conflicts = result.conflicts
+        catalogUnavailable = false
+        refreshed = true
+    }
+
     private func refreshActions() {
         do {
-            try ScriptCatalog.prepareActionsDirectory()
-            let result = ScriptCatalog.scan()
-            let catalogByID = Dictionary(uniqueKeysWithValues: result.actions.map { ($0.id, $0) })
-            finderActions = finderActions.compactMap { catalogByID[$0.id] }
-            availableActions = result.actions
-            saveFinderActions()
-            actionsStatusMessage = t(
-                "Refreshed — \(result.actions.count) actions found",
-                "已刷新，共找到 \(result.actions.count) 个功能"
-            )
-
+            let result = try ScriptCatalog.live.refresh()
+            apply(result)
             if result.ignoredFileCount > 0 {
                 showAlert(
                     title: t("Some files were skipped", "部分文件没有加入"),
@@ -559,7 +543,7 @@ struct SettingsView: View {
                 )
             }
         } catch {
-            actionsStatusMessage = t("Refresh failed", "刷新失败")
+            catalogUnavailable = true
             showAlert(
                 title: t("Could Not Refresh Actions", "无法刷新功能列表"),
                 message: localizedCatalogError(error)
@@ -582,10 +566,7 @@ struct SettingsView: View {
 
         guard panel.runModal() == .OK, let selectedURL = panel.url else { return }
         do {
-            let action = try ScriptCatalog.importScript(at: selectedURL.standardizedFileURL)
-            availableActions = ScriptCatalog.availableActions()
-            finderActions.append(action)
-            saveFinderActions()
+            apply(try ScriptCatalog.live.refresh(importing: selectedURL.standardizedFileURL))
         } catch {
             showAlert(title: t("Could Not Add Script", "无法添加这个脚本"), message: localizedCatalogError(error))
         }
@@ -606,18 +587,21 @@ struct SettingsView: View {
 
         switch catalogError {
         case .invalidScript:
-            return "The first line of the script must be a shebang, such as #!/bin/bash."
+            return "Choose a non-hidden script whose first line starts with #!, such as #!/bin/bash."
         case .duplicateFileName:
             return "A script with this filename is already in the actions folder. Rename it and try again."
         case .unsafeActionsDirectory:
-            return "The actions folder could not be opened safely. Recreate the folder and try again."
+            return "Check that you own the scripts folder and that it is not an alias or a link."
         case .unsafeScript:
             return "The script could not be added because its owner or file permissions are not safe."
         }
     }
 
     private func saveFinderActions() {
-        FinderActionStore.save(finderActions, to: AppConstants.sharedDefaults)
+        guard !catalogUnavailable, FinderActionStore.save(finderActions, to: AppConstants.sharedDefaults) else {
+            catalogUnavailable = true
+            return
+        }
         CFPreferencesAppSynchronize(AppConstants.sharedPreferencesDomain as CFString)
         Diagnostics.log(
             "Saved actions: \(finderActions.map(\.id))",
@@ -681,7 +665,7 @@ struct SettingsView: View {
         if directoriesNeedRestart {
             restartFinder()
         }
-        NSApp.terminate(nil)
+        NSApp.keyWindow?.performClose(nil)
     }
 
     private func restartFinder() {
@@ -801,14 +785,6 @@ struct SettingsView: View {
 
     private static func recommendedDirectories() -> [String] {
         [FileManager.default.homeDirectoryForCurrentUser.path, "/Volumes", "/Applications"]
-    }
-
-    private var legacyWorkflowsInstalled: Bool {
-        let servicesURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Services", isDirectory: true)
-        return ["Alacritty.workflow", "Code.workflow"].contains { name in
-            FileManager.default.fileExists(atPath: servicesURL.appendingPathComponent(name).path)
-        }
     }
 }
 

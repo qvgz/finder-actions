@@ -1,20 +1,23 @@
 import Foundation
 
 enum FinderActionRunner {
-    static func run(url: URL) {
+    static func run(url: URL, catalog: ScriptCatalog = .live) {
+        let defaults = catalog.defaults
+        defaults.synchronize()
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              components.host == "open",
+              components.scheme == AppConstants.urlScheme, components.host == "open",
+              components.queryItems?.count == 2,
               let actionID = components.queryItems?.first(where: { $0.name == "action" })?.value,
-              let path = components.queryItems?.first(where: { $0.name == "path" })?.value
+              let path = components.queryItems?.first(where: { $0.name == "path" })?.value,
+              path.hasPrefix("/"), !path.utf8.contains(0)
         else {
-            Diagnostics.log("Rejected malformed action URL", defaults: AppConstants.sharedDefaults)
+            Diagnostics.log("Rejected malformed action URL", defaults: defaults)
             return
         }
 
-        let defaults = AppConstants.sharedDefaults
         let actions = FinderActionStore.load(from: defaults)
         guard let action = actions.first(where: { $0.id == actionID }),
-              let scriptURL = ScriptCatalog.executableScriptURL(for: action)
+              let scriptURL = catalog.executableScriptURL(for: action)
         else {
             Diagnostics.log("Action is unavailable: id=\(actionID)", defaults: defaults)
             return
@@ -87,5 +90,38 @@ enum FinderActionRunner {
             remaining = remaining[end...]
             part += 1
         }
+    }
+}
+
+// 仅由主线程更新。后台批次全部结束后才可退出，不关闭已打开的设置。
+struct HostLifetime {
+    private var waitingForLaunch = true
+    private var hasSettings = false
+    private var pending = 0
+
+    mutating func openSettings() -> Bool {
+        guard waitingForLaunch else { return false }
+        reopenSettings()
+        return true
+    }
+
+    mutating func reopenSettings() {
+        waitingForLaunch = false
+        hasSettings = true
+    }
+
+    mutating func beginRequest() {
+        waitingForLaunch = false
+        pending += 1
+    }
+
+    mutating func finishRequest() -> Bool {
+        pending -= 1
+        return pending == 0 && !hasSettings
+    }
+
+    mutating func closeSettings() -> Bool {
+        hasSettings = false
+        return pending == 0
     }
 }

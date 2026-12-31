@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    runs-on: macos-15
+    runs-on: xcode-27
     env:
       APP_NAME: Finder Actions
       ARCHIVE_NAME: Finder-Actions
@@ -35,7 +35,7 @@ jobs:
           fi
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Build universal release
+      - name: Build arm64 release
         shell: bash
         run: |
           set -euo pipefail
@@ -45,8 +45,6 @@ jobs:
             -configuration Release \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -destination "generic/platform=macOS" \
-            ARCHS="arm64 x86_64" \
-            ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="${{ steps.version.outputs.version }}" \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
             CODE_SIGN_STYLE=Manual \
@@ -64,8 +62,8 @@ jobs:
           test -d "$extension"
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -d --entitlements - "$extension"
-          lipo -archs "$app/Contents/MacOS/${APP_NAME}"
-          lipo -archs "$extension/Contents/MacOS/FinderActionsExtension"
+          test "$(lipo -archs "$app/Contents/MacOS/${APP_NAME}")" = arm64
+          test "$(lipo -archs "$extension/Contents/MacOS/FinderActionsExtension")" = arm64
           ditto -c -k --sequesterRsrc --keepParent "$app" "${ARCHIVE_NAME}-${{ steps.version.outputs.version }}.zip"
           shasum -a 256 "${ARCHIVE_NAME}-${{ steps.version.outputs.version }}.zip" > "${ARCHIVE_NAME}-${{ steps.version.outputs.version }}.zip.sha256"
 

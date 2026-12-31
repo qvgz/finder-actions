@@ -15,7 +15,7 @@ Built-in actions include:
 - **Code** — open the current folder in Visual Studio Code.
 - **Custom scripts** — add your own Finder actions without modifying the app.
 
-Finder Actions requires macOS 13 Ventura or later.
+Requires a Mac with Apple silicon running macOS 27 or later.
 
 ## Installation
 
@@ -48,6 +48,8 @@ Open Finder Actions, then:
 
 Changes, including action order, are saved automatically and normally do not require restarting Finder. Removing an action does not delete its script, so you can add it again later.
 
+The first time you open settings, only verified built-in actions are enabled by default. If you remove all actions, the list stays empty when you reopen settings. Running a Finder action leaves an open settings window and your edits in place.
+
 To override the system language, expand **Language / 语言** at the bottom of the settings window and select English or Simplified Chinese. Your selection is remembered and takes priority over future system-language changes.
 
 ## Choose Where Actions Appear
@@ -72,9 +74,9 @@ The built-in Alacritty and Code actions automatically use the containing folder 
 
 ## Add a Custom Script
 
-Only add scripts from sources you trust.
+Only add scripts from sources you trust. Enabled scripts run with your account’s permissions. Edits to custom scripts take effect without further approval. Other apps may trigger enabled actions through a link. Locations only control menu visibility, so scripts that delete or overwrite files should check their targets.
 
-Choose **Add Finder Action → Add Custom Script**. Finder Actions copies the script into its managed actions folder and makes it executable. A script must begin with this structure:
+Choose **Add Finder Action → Add Custom Script**. Finder Actions copies the script into its managed actions folder, makes it executable, and enables the action immediately. A script must begin with this structure:
 
 ```bash
 #!/bin/bash
@@ -89,7 +91,13 @@ Choose **Add Finder Action → Add Custom Script**. Finder Actions copies the sc
 - Both descriptions may be omitted. To provide only an English description, keep an empty `#` comment on the second line.
 - The Finder target's absolute path is passed as the first argument, `$1`.
 
-You can also choose **Add Finder Action → Open Scripts Folder** to manage scripts directly. After adding or editing a script there, choose **Refresh Action List** from the same menu. Finder Actions automatically ignores files that do not meet its format or security requirements.
+You can also choose **Add Finder Action → Open Scripts Folder** to manage scripts directly. After adding or editing a script there, choose **Refresh Action List** from the same menu. To enable a script you placed there manually, select it under **Add Finder Action** after refreshing. Finder Actions automatically ignores files that do not meet its format or security requirements.
+
+### Built-in script conflicts
+
+After upgrading, open settings once to check the built-in scripts. If a local copy differs from the new version, it won’t run until the update or conflict is resolved.
+
+Finder Actions only updates built-in copies it can verify are unchanged. If a script was edited, a folder has the same name, or an older copy cannot be verified, settings lists the conflict and skips the action. The original stays in place. Open the scripts folder, rename the conflicting item, refresh the list, and add the actions you want. To customize a built-in script, copy it under a new name first.
 
 ## Troubleshooting
 
@@ -103,8 +111,6 @@ Check the following:
 4. The folder is not managed by a cloud provider such as iCloud Drive or OneDrive.
 
 macOS may give another Finder extension or File Provider priority. Temporarily disable competing extensions and run `killall Finder` to try again. Finder Actions cannot force its menu into a location fully managed by a File Provider.
-
-If you previously installed `Alacritty.workflow` or `Code.workflow`, remove them from `~/Library/Services` to avoid duplicate legacy actions.
 
 ### An external drive has a Finder Actions icon in the sidebar
 
